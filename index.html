@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ZEDOX AI Assistant</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #0b0f19;
+            color: #e2e8f0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+
+        .container {
+            text-align: center;
+            width: 90%;
+            max-width: 500px;
+        }
+
+        h1 {
+            color: #38bdf8;
+            font-size: 2.5rem;
+            letter-spacing: 2px;
+            margin-bottom: 5px;
+            text-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+        }
+
+        .status {
+            color: #94a3b8;
+            font-size: 0.9rem;
+            margin-bottom: 40px;
+            height: 20px;
+        }
+
+        /* Glowing Arc Reactor Button */
+        .orb-btn {
+            width: 150px;
+            height: 150px;
+            border-radius: 50%;
+            background: radial-gradient(circle, #0284c7 0%, #0f172a 70%);
+            border: 4px solid #38bdf8;
+            box-shadow: 0 0 20px rgba(56, 189, 248, 0.4), inset 0 0 20px rgba(56, 189, 248, 0.4);
+            cursor: pointer;
+            outline: none;
+            transition: all 0.3s ease;
+            margin: 0 auto 40px auto;
+            position: relative;
+        }
+
+        .orb-btn:active {
+            transform: scale(0.95);
+        }
+
+        .orb-btn.listening {
+            animation: pulse 1.5s infinite alternate;
+            border-color: #f43f5e;
+            background: radial-gradient(circle, #e11d48 0%, #0f172a 70%);
+            box-shadow: 0 0 30px rgba(244, 63, 94, 0.6), inset 0 0 20px rgba(244, 63, 94, 0.4);
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 15px rgba(244, 63, 94, 0.4); }
+            100% { box-shadow: 0 0 35px rgba(244, 63, 94, 0.8); }
+        }
+
+        .display-box {
+            background-color: #1e293b;
+            border-radius: 12px;
+            padding: 20px;
+            min-height: 100px;
+            max-height: 200px;
+            overflow-y: auto;
+            border: 1px solid #334155;
+            text-align: left;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        .user-text {
+            color: #94a3b8;
+            margin-bottom: 10px;
+            font-style: italic;
+        }
+
+        .ai-text {
+            color: #38bdf8;
+            font-weight: 500;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>ZEDOX</h1>
+        <div class="status" id="status-text">Tap the core to speak</div>
+
+        <button class="orb-btn" id="activate-btn"></button>
+
+        <div class="display-box">
+            <div class="user-text" id="user-speech">...</div>
+            <div class="ai-text" id="zedox-reply">System online. Awaiting commands.</div>
+        </div>
+    </div>
+
+    <script>
+        // CONFIGURATION
+        const GEMINI_API_KEY = 'AQ.Ab8RN6JklSvG37MiQ_d9xYt22U0buqx2Umc6JodkhScKybNw-w'; 
+        const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`;
+
+        // System instructions to give Zedox his Jarvis-like personality
+        const SYSTEM_INSTRUCTION = "Your name is Zedox. You are a highly advanced, intelligent, and slightly witty AI assistant like Jarvis. Keep your answers brief, conversational, and direct, because your responses will be read aloud to the user. Address the user respectfully, occasionally using terms like 'Sir' or 'Boss'.";
+
+        // DOM Elements
+        const activateBtn = document.getElementById('activate-btn');
+        const statusText = document.getElementById('status-text');
+        const userSpeechDisplay = document.getElementById('user-speech');
+        const zedoxReplyDisplay = document.getElementById('zedox-reply');
+
+        // Speech Recognition Setup (Web Speech API)
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        let recognition;
+
+        if (SpeechRecognition) {
+            recognition = new SpeechRecognition();
+            recognition.continuous = false;
+            recognition.lang = 'en-US';
+            recognition.interimResults = false;
+        } else {
+            statusText.innerText = "Speech recognition not supported on this browser.";
+            activateBtn.style.display = "none";
+        }
+
+        // Text to Speech Setup
+        const synth = window.speechSynthesis;
+
+        // UI Event Listeners
+        activateBtn.addEventListener('click', () => {
+            if (synth.speaking) {
+                synth.cancel(); // Stop talking if clicked while speaking
+            }
+            try {
+                recognition.start();
+            } catch (e) {
+                // Catches error if already running
+            }
+        });
+
+        // Speech Recognition Events
+        recognition.onstart = () => {
+            activateBtn.classList.add('listening');
+            statusText.innerText = "Listening...";
+        };
+
+        recognition.onspeechend = () => {
+            recognition.stop();
+        };
+
+        recognition.onend = () => {
+            activateBtn.classList.remove('listening');
+            if (statusText.innerText === "Listening...") {
+                statusText.innerText = "Tap the core to speak";
+            }
+        };
+
+        recognition.onresult = async (event) => {
+            const userText = event.results[0][0].transcript;
+            userSpeechDisplay.innerText = `You: "${userText}"`;
+            statusText.innerText = "Processing...";
+            
+            // Send to Gemini
+            const reply = await askGemini(userText);
+            
+            // Display and Speak Response
+            zedoxReplyDisplay.innerText = reply;
+            statusText.innerText = "Speaking...";
+            speak(reply);
+        };
+
+        recognition.onerror = (event) => {
+            statusText.innerText = "Error trying to hear you. Try again.";
+            activateBtn.classList.remove('listening');
+        };
+
+        // Connect to Gemini API
+        async function askGemini(prompt) {
+            if (GEMINI_API_KEY === 'YOUR_GEMINI_API_KEY_HERE') {
+                return "Please configure your Gemini API Key in the source code, Sir.";
+            }
+
+            try {
+                const response = await fetch(GEMINI_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: prompt }] }],
+                        systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] }
+                    })
+                });
+
+                const data = await response.json();
+                return data.candidates[0].content.parts[0].text;
+            } catch (error) {
+                console.error(error);
+                return "I ran into a connection issue accessing my core database.";
+            }
+        }
+
+        // Trigger Voice Output
+        function speak(text) {
+            if (synth.speaking) {
+                synth.cancel();
+            }
+            const utterance = new SpeechSynthesisUtterance(text);
+            
+            // Optional: Customize voice properties
+            utterance.rate = 1.0; // Speed
+            utterance.pitch = 0.9; // Slightly lower pitch for a smooth sci-fi tone
+            
+            utterance.onend = () => {
+                statusText.innerText = "Tap the core to speak";
+            };
+
+            synth.speak(utterance);
+        }
+    </script>
+</body>
+</html>
